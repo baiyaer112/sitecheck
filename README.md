@@ -64,7 +64,7 @@ git switch windows
 - Clash / Clash.Meta 的 YAML：原样交给 mihomo 解析
 - base64 或纯文本的分享链接：`ss`、`vmess`、`vless`、`trojan`、`hysteria2`、`tuic`
 
-不支持的协议（`ssr`、带插件的 `ss`、kcp 等）会跳过，状态栏会提示跳过了几个。内核拒绝的坏节点会自动剔除后重试。
+不支持的协议（`ssr`、带插件的 `ss`、kcp 等）会跳过，状态栏会提示跳过了几个。分享链接订阅里被内核拒绝的坏节点，会按报错里的下标自动剔除后重试；YAML 订阅是原样交给 mihomo 的，遇到坏节点会直接报错。
 
 ## 自定义站点
 

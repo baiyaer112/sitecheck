@@ -18,12 +18,15 @@ class Engine:
         self.provider_file = data_dir / "run" / "sub.yaml"
         self.nodes: list[str] = []
         self.delays: dict[str, int | None] = {}
+        self.truncated = False
         self.emit: Callable[[str, object], None] = lambda kind, payload: None
 
     def load(self, url: str) -> None:
         """下载订阅、启动内核、列出节点并测速。"""
         self.emit("status", "正在下载订阅…")
-        nodes, raw, skipped = subscription.parse(subscription.fetch(url))
+        content, complete = subscription.fetch(url)
+        self.truncated = not complete
+        nodes, raw, skipped = subscription.parse(content)
         self.provider_file.parent.mkdir(parents=True, exist_ok=True)
 
         self.emit("status", "正在准备内核…")

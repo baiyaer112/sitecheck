@@ -8,8 +8,10 @@ mihomo 的 proxy-provider 只吃 Clash YAML，所以这里做两件事：
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 
@@ -24,13 +26,52 @@ class UnsupportedNode(Exception):
     """单条节点用了本工具不支持的特性。"""
 
 
-def fetch(url: str, timeout: int = 30) -> bytes:
+def fetch(url: str, timeout: int = 30, attempts: int = 3) -> tuple[bytes, bool]:
+    """下载订阅，返回 (内容, 是否完整)。
+
+    连接被提前掐断时会重试；仍然掐断，就问服务器要总大小，对得上、或者内容看着完整，
+    才按现有内容用，并把第二个返回值标成 False。
+    """
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    partial, error = b"", None
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read(), True
+        except http.client.IncompleteRead as exc:
+            partial, error = exc.partial, exc
+        except Exception as exc:
+            partial, error = b"", exc
+        if attempt < attempts - 1:
+            time.sleep(1)
+
+    if partial:
+        size = _content_length(url, timeout)
+        if size is not None:
+            if len(partial) == size:
+                return partial, False
+            raise SubscriptionError(f"订阅下载不完整：收到 {len(partial)} 字节，服务器说共 {size} 字节")
+        if _looks_complete(partial):
+            return partial, False
+        raise SubscriptionError(f"订阅下载不完整：只收到 {len(partial)} 字节")
+    raise SubscriptionError(f"订阅下载失败：{error}")
+
+
+def _content_length(url: str, timeout: int) -> int | None:
+    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.read()
-    except Exception as exc:
-        raise SubscriptionError(f"订阅下载失败：{exc}") from exc
+            return int(response.headers["Content-Length"]) if response.status == 200 else None
+    except Exception:
+        return None
+
+
+def _looks_complete(data: bytes) -> bool:
+    """服务器不给总大小时的兜底判断：多行内容必须以换行结尾。
+
+    单行 base64 没法判断是否被截断，宁可报错也不拿半截订阅去用。
+    """
+    return bool(data.strip()) and b"\n" in data and data.endswith(b"\n")
 
 
 def parse(content: bytes) -> tuple[list[dict] | None, bytes, list[str]]:

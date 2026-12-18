@@ -121,6 +121,7 @@ class App:
         root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._build()
+        self._set_icon()
 
         self._sites_mtime = self._mtime()
         self.sites = self._read_sites() or []
@@ -134,6 +135,17 @@ class App:
             self.start()
 
     # ---- 界面 ----
+
+    def _set_icon(self) -> None:
+        """运行时也设一次图标：双击 app 启动后进程是 python 本身，不一定认 app 包里的 icns。"""
+        icon = SITES_FILE.parent / "docs" / "icon.png"
+        if not icon.exists():
+            return
+        try:
+            self._icon = tk.PhotoImage(file=str(icon))
+            self.root.iconphoto(True, self._icon)
+        except tk.TclError:
+            pass
 
     def _build(self) -> None:
         header = tk.Frame(self.root, bg=BG)
@@ -203,7 +215,10 @@ class App:
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
         self.tree.bind("<<TreeviewSelect>>", self._on_select)
+        self.tree.bind("<Double-Button-1>", lambda _event: self.retest())
 
+        tk.Label(card, text="双击节点，直接用它重测", font=font(11), bg=CARD, fg=SUBTLE,
+                 anchor="w").pack(fill="x", padx=14, pady=(6, 0))
         actions = tk.Frame(card, bg=CARD)
         actions.pack(fill="x", padx=12, pady=12)
         self.retest_btn = FlatButton(actions, "用所选节点重测", self.retest)

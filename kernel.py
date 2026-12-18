@@ -70,25 +70,35 @@ class Kernel:
 
         self.bin_path.parent.mkdir(parents=True, exist_ok=True)
         archive = self.bin_path.with_suffix(".zip" if IS_WINDOWS else ".gz")
-        digest = hashlib.sha256()
-        try:
-            with urllib.request.urlopen(_github(asset["browser_download_url"]), timeout=60) as response, \
-                    open(archive, "wb") as out:
-                total = int(response.headers.get("Content-Length") or 0)
-                done = 0
-                while chunk := response.read(1 << 16):
-                    out.write(chunk)
-                    digest.update(chunk)
-                    done += len(chunk)
-                    if progress:
-                        progress(done, total)
-        except Exception as exc:
-            archive.unlink(missing_ok=True)
-            raise KernelError(f"内核下载失败：{exc}") from exc
         expected = (asset.get("digest") or "").removeprefix("sha256:")
-        if expected and digest.hexdigest() != expected:
+        error = ""
+        for attempt in range(3):
+            digest = hashlib.sha256()
+            try:
+                with urllib.request.urlopen(_github(asset["browser_download_url"]), timeout=60) as response, \
+                        open(archive, "wb") as out:
+                    total = int(response.headers.get("Content-Length") or 0)
+                    done = 0
+                    while chunk := response.read(1 << 16):
+                        out.write(chunk)
+                        digest.update(chunk)
+                        done += len(chunk)
+                        if progress:
+                            progress(done, total)
+            except Exception as exc:
+                error = f"内核下载失败：{exc}"
+            else:
+                if total and done != total:
+                    error = f"内核下载不完整：收到 {done} 字节，应为 {total} 字节"
+                elif expected and digest.hexdigest() != expected:
+                    error = "内核下载校验失败"
+                else:
+                    break
+            if attempt < 2:
+                time.sleep(2)
+        else:
             archive.unlink(missing_ok=True)
-            raise KernelError("内核下载校验失败")
+            raise KernelError(error)
 
         if IS_WINDOWS:
             with zipfile.ZipFile(archive) as zf:

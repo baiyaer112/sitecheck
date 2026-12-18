@@ -487,8 +487,10 @@ class App:
         self._update_summary()
         counts = Counter(tile.state for tile in self.tiles.values())
         if counts["idle"] == 0:
-            self.status_var.set(f"测试完成：{counts['ok']} 个可访问，{counts['limited']} 个受限，"
-                                f"{counts['fail']} 个不可达")
+            summary = f"测试完成：{counts['ok']} 个可访问，{counts['limited']} 个受限，{counts['fail']} 个不可达"
+            if self.engine.truncated:
+                summary += "；订阅下载不完整，节点可能不全"
+            self.status_var.set(summary)
 
     def _on_error(self, text: str) -> None:
         self.status_var.set(text.splitlines()[0])

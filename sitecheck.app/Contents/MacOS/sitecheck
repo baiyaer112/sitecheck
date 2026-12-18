@@ -1,0 +1,20 @@
+#!/bin/sh
+# 双击启动：找一个能真正创建 Tk 窗口的 python3 来跑 app.py
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+
+for python in \
+	"$HOME/miniconda3/bin/python3" \
+	"$HOME/anaconda3/bin/python3" \
+	/opt/homebrew/bin/python3 \
+	/usr/local/bin/python3 \
+	"$(command -v python3)" \
+	/usr/bin/python3
+do
+	[ -x "$python" ] || continue
+	if "$python" -c 'import tkinter; root = tkinter.Tk(); root.withdraw(); root.destroy()' >/dev/null 2>&1; then
+		exec "$python" "$ROOT/app.py"
+	fi
+done
+
+osascript -e 'display alert "没有找到可用的 python3（需要带可用的 tkinter）"'
+exit 1

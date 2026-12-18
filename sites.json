@@ -1,0 +1,19 @@
+[
+  {"name": "ChatGPT", "url": "https://chatgpt.com", "group": "ai"},
+  {"name": "Gemini", "url": "https://gemini.google.com", "group": "ai"},
+  {"name": "Antigravity", "url": "https://antigravity.google", "group": "ai"},
+  {"name": "AI Studio", "url": "https://aistudio.google.com", "group": "ai"},
+  {"name": "Claude", "url": "https://claude.ai", "group": "ai"},
+  {"name": "Copilot", "url": "https://copilot.microsoft.com", "group": "ai"},
+  {"name": "Perplexity", "url": "https://www.perplexity.ai", "group": "ai"},
+  {"name": "Grok", "url": "https://grok.com", "group": "ai"},
+  {"name": "Hugging Face", "url": "https://huggingface.co", "group": "ai"},
+  {"name": "DeepSeek", "url": "https://chat.deepseek.com", "group": "ai"},
+  {"name": "Google", "url": "https://www.google.com", "group": "common"},
+  {"name": "Google 学术", "url": "https://scholar.google.com", "group": "common"},
+  {"name": "Gmail", "url": "https://mail.google.com", "group": "common"},
+  {"name": "YouTube", "url": "https://www.youtube.com", "group": "common"},
+  {"name": "GitHub", "url": "https://github.com", "group": "common"},
+  {"name": "X", "url": "https://x.com", "group": "common"},
+  {"name": "Wikipedia", "url": "https://www.wikipedia.org", "group": "common"}
+]

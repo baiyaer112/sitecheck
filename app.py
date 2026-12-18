@@ -45,6 +45,8 @@ class SiteButton(tk.Label):
     def set_result(self, state: str, detail: str) -> None:
         self.state = state
         bg, fg = COLORS[state]
+        if len(detail) > 18:
+            detail = detail[:17] + "…"
         text = f"{self.site['name']}\n{detail}" if detail else self.site["name"]
         self.configure(text=text, bg=bg, fg=fg)
 

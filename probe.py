@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -10,6 +11,15 @@ from typing import Callable
 CURL = "/usr/bin/curl"
 BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+CURL_ERRORS = {
+    "6": "DNS 解析失败",
+    "7": "连接被拒绝",
+    "28": "超时",
+    "35": "TLS 握手失败",
+    "52": "服务器无响应",
+    "56": "连接中断",
+    "60": "证书校验失败",
+}
 
 
 @dataclass
@@ -48,5 +58,9 @@ def probe_all(sites: list[dict], proxy_port: int,
 
 
 def _reason(stderr: str) -> str:
+    """把 curl 的报错压成一句短话，按钮里放得下。"""
+    match = re.search(r"\((\d+)\)", stderr)
+    if match and match.group(1) in CURL_ERRORS:
+        return CURL_ERRORS[match.group(1)]
     line = stderr.strip().splitlines()[0] if stderr.strip() else "连接失败"
     return line.removeprefix("curl: ").strip()

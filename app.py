@@ -110,6 +110,8 @@ class App:
         self.busy = False
         self.delays: dict[str, int | None] = {}
         self.results: dict[str, tuple[str, str]] = {}
+        self.node_results: dict[str, dict[str, tuple[str, str]]] = {}
+        self.testing_node: str | None = None
         self.groups: list[tuple[tk.Frame, list[SiteTile]]] = []
         self.tiles: dict[str, SiteTile] = {}
 
@@ -200,6 +202,7 @@ class App:
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+        self.tree.bind("<<TreeviewSelect>>", self._on_select)
 
         actions = tk.Frame(card, bg=CARD)
         actions.pack(fill="x", padx=12, pady=12)
@@ -327,7 +330,8 @@ class App:
             self.status_var.set("请先填写 http(s) 开头的订阅地址")
             return
         self._save_settings(url)
-        self._reset_results()
+        self.node_results.clear()
+        self._show({})
         self._run(self._detect, url)
 
     def respeed(self) -> None:
@@ -339,7 +343,7 @@ class App:
         if not selection:
             self.status_var.set("请先在右侧选一个节点")
             return
-        self._reset_results()
+        self._show({})
         self._run(self.engine.test_sites, selection[0], self.sites)
 
     def _detect(self, url: str) -> None:
@@ -383,10 +387,11 @@ class App:
             self.progress.configure(mode="determinate", value=0)
             self.progress_slot.pack(side="left")
 
-    def _reset_results(self) -> None:
-        self.results.clear()
-        for tile in self.tiles.values():
-            tile.set_result("idle", "")
+    def _show(self, results: dict[str, tuple[str, str]]) -> None:
+        """把色块换成指定的结果，没有结果的站点置灰。"""
+        self.results = dict(results)
+        for name, tile in self.tiles.items():
+            tile.set_result(*self.results.get(name, ("idle", "")))
         self._update_summary()
 
     def _open_site(self, site: dict) -> None:
@@ -438,9 +443,29 @@ class App:
         else:
             self.status_var.set(f"{len(self.delays)} 个节点，没有一个可用")
 
+    def _on_select(self, _event=None) -> None:
+        """选中节点时显示它上次的测试结果，没测过的全部置灰。"""
+        if self.busy:
+            return
+        selection = self.tree.selection()
+        if not selection:
+            return
+        node = selection[0]
+        self._show(self.node_results.get(node, {}))
+        if node in self.node_results:
+            self.status_var.set(f"「{node}」上次的测试结果")
+        else:
+            self.status_var.set(f"「{node}」还没测过，点「用所选节点重测」")
+
+    def _on_testing(self, node: str) -> None:
+        self.testing_node = node
+        self.node_results[node] = {}
+
     def _on_site(self, payload: tuple[str, object]) -> None:
         name, result = payload
         self.results[name] = (result.state, result.detail)
+        if self.testing_node is not None:
+            self.node_results[self.testing_node][name] = (result.state, result.detail)
         tile = self.tiles.get(name)
         if tile is not None:
             tile.set_result(result.state, result.detail)
@@ -456,6 +481,9 @@ class App:
 
     def _on_idle(self, _payload: None) -> None:
         self._set_busy(False)
+        selection = self.tree.selection()
+        if selection and selection[0] != self.testing_node:
+            self._on_select()
 
     def _update_summary(self) -> None:
         counts = Counter(tile.state for tile in self.tiles.values())

@@ -10,6 +10,8 @@
 	<string>sitecheck</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.sitecheck.app</string>
+	<key>CFBundleIconFile</key>
+	<string>sitecheck.icns</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

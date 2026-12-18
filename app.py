@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import sys
 import threading
@@ -18,7 +19,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engine import Engine  # noqa: E402
 
-DATA_DIR = Path.home() / "Library" / "Application Support" / "sitecheck"
+
+def _data_dir() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "sitecheck"
+    return Path.home() / "Library" / "Application Support" / "sitecheck"
+
+
+DATA_DIR = _data_dir()
 SETTINGS = DATA_DIR / "settings.json"
 SITES_FILE = Path(__file__).resolve().parent / "sites.json"
 

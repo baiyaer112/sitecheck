@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Callable
 
-CURL = "/usr/bin/curl"
+CURL = shutil.which("curl") or "/usr/bin/curl"
+CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
@@ -26,10 +29,11 @@ def probe(url: str, proxy_port: int, timeout: int = 15) -> ProbeResult:
         "-A", BROWSER_UA,
         "-H", "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "-H", "Accept-Language: en-US,en;q=0.9",
-        "-o", "/dev/null", "-w", "%{http_code} %{time_total}", url,
+        "-o", os.devnull, "-w", "%{http_code} %{time_total}", url,
     ]
     try:
-        proc = subprocess.run(command, capture_output=True, text=True, timeout=timeout + 5)
+        proc = subprocess.run(command, capture_output=True, text=True, errors="replace",
+                              timeout=timeout + 5, creationflags=CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired:
         return ProbeResult("fail", "超时")
     code, _, cost = proc.stdout.strip().partition(" ")

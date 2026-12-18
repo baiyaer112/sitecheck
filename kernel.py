@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import http.client
 import json
+import os
 import platform
 import re
 import secrets
@@ -15,11 +16,14 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 RELEASE_API = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
 GROUP = "SITECHECK"
 DELAY_URL = "http://www.gstatic.com/generate_204"
+IS_WINDOWS = os.name == "nt"
+CREATE_NO_WINDOW = subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0
 
 
 class KernelError(Exception):
@@ -42,7 +46,7 @@ class ProviderError(KernelError):
 class Kernel:
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
-        self.bin_path = data_dir / "bin" / "mihomo"
+        self.bin_path = data_dir / "bin" / ("mihomo.exe" if IS_WINDOWS else "mihomo")
         self.run_dir = data_dir / "run"
         self.http_port = 0
         self.proc: subprocess.Popen | None = None
@@ -54,19 +58,18 @@ class Kernel:
         """没有内核就从官方 Release 下载，校验后放到数据目录。"""
         if self.bin_path.exists():
             return self.bin_path
-        arch = "arm64" if platform.machine() == "arm64" else "amd64"
         try:
             with urllib.request.urlopen(_github(RELEASE_API), timeout=30) as response:
                 release = json.loads(response.read())
         except Exception as exc:
             raise KernelError(f"获取内核版本失败：{exc}") from exc
-        asset_name = f"mihomo-darwin-{arch}-{release['tag_name']}.gz"
+        asset_name = _asset_name(release["tag_name"])
         asset = next((a for a in release["assets"] if a["name"] == asset_name), None)
         if asset is None:
             raise KernelError(f"官方发布包里没有 {asset_name}")
 
         self.bin_path.parent.mkdir(parents=True, exist_ok=True)
-        archive = self.bin_path.with_suffix(".gz")
+        archive = self.bin_path.with_suffix(".zip" if IS_WINDOWS else ".gz")
         digest = hashlib.sha256()
         try:
             with urllib.request.urlopen(_github(asset["browser_download_url"]), timeout=60) as response, \
@@ -87,12 +90,21 @@ class Kernel:
             archive.unlink(missing_ok=True)
             raise KernelError("内核下载校验失败")
 
-        with gzip.open(archive, "rb") as src, open(self.bin_path, "wb") as out:
-            shutil.copyfileobj(src, out)
+        if IS_WINDOWS:
+            with zipfile.ZipFile(archive) as zf:
+                member = next((name for name in zf.namelist() if name.lower().endswith(".exe")), None)
+                if member is None:
+                    raise KernelError("内核压缩包里没有可执行文件")
+                with zf.open(member) as src, open(self.bin_path, "wb") as out:
+                    shutil.copyfileobj(src, out)
+        else:
+            with gzip.open(archive, "rb") as src, open(self.bin_path, "wb") as out:
+                shutil.copyfileobj(src, out)
         archive.unlink()
         self.bin_path.chmod(0o755)
         try:
-            subprocess.run([str(self.bin_path), "-v"], capture_output=True, check=True, timeout=15)
+            subprocess.run([str(self.bin_path), "-v"], capture_output=True, check=True, timeout=15,
+                           creationflags=CREATE_NO_WINDOW)
         except Exception as exc:
             self.bin_path.unlink(missing_ok=True)
             raise KernelError(f"内核无法运行：{exc}") from exc
@@ -125,7 +137,7 @@ class Kernel:
         try:
             self.proc = subprocess.Popen(
                 [str(self.bin_path), "-d", str(self.run_dir), "-f", str(config_file)],
-                stdout=self._log, stderr=subprocess.STDOUT)
+                stdout=self._log, stderr=subprocess.STDOUT, creationflags=CREATE_NO_WINDOW)
         except OSError as exc:
             raise KernelError(f"内核启动失败：{exc}") from exc
 
@@ -202,6 +214,20 @@ class Kernel:
 
 def _github(url: str) -> urllib.request.Request:
     return urllib.request.Request(url, headers={"User-Agent": "sitecheck", "Accept": "application/vnd.github+json"})
+
+
+def _asset_name(tag: str) -> str:
+    """官方发布包里对应本机平台的文件名。"""
+    machine = platform.machine().lower()
+    if IS_WINDOWS:
+        if machine in ("arm64", "aarch64"):
+            arch = "arm64"
+        elif machine in ("x86", "i386", "i686"):
+            arch = "386"
+        else:
+            arch = "amd64"
+        return f"mihomo-windows-{arch}-{tag}.zip"
+    return f"mihomo-darwin-{'arm64' if machine == 'arm64' else 'amd64'}-{tag}.gz"
 
 
 def _free_ports(count: int) -> list[int]:

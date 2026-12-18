@@ -68,6 +68,7 @@ class Engine:
     def test_sites(self, node: str, sites: list[dict]) -> None:
         """把内核切到指定节点，再逐个探测站点。"""
         self.kernel.select(node)
+        self.emit("testing", node)
         self.emit("status", f"正在通过「{node}」测试 {len(sites)} 个站点…")
         probe.probe_all(sites, self.kernel.http_port,
                         lambda site, result: self.emit("site", (site["name"], result)))

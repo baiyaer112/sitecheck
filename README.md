@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/icon.png" width="96" alt="sitecheck 图标">
+
 # 站点可及性检测 · sitecheck
 
 订阅里的节点到底能不能上 ChatGPT / Gemini / Google？拉下来测一遍，绿色按钮就是能用的。
@@ -33,7 +35,7 @@ flowchart LR
 1. 双击 `sitecheck.app`（或者终端里 `python3 app.py`）
 2. 粘贴订阅地址，点「开始检测」
 
-点一次就够：自动拉节点、测速、挑最快的节点，再把清单里的站点全测一遍。想换节点的话，在右边选一个，点「用所选节点重测」。
+点一次就够：自动拉节点、测速、挑最快的节点，再把清单里的站点全测一遍。每个节点的结果会分别记住：点另一个节点，站点全部置灰；点回测过的节点，会显示它上次的結果。要重新测当前节点，点「用所选节点重测」。
 
 首次运行会从 MetaCubeX 官方 Release 下载 mihomo 内核（约 20 MB，校验 sha256），存到 `~/Library/Application Support/sitecheck/`。
 

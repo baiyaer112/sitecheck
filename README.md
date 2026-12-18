@@ -31,8 +31,9 @@ flowchart LR
 ### macOS（`main` 分支）
 
 1. 双击 `sitecheck.app`（或者终端里 `python3 app.py`）
-2. 粘贴订阅地址，点「获取节点」
-3. 点「测试可及性」
+2. 粘贴订阅地址，点「开始检测」
+
+点一次就够：自动拉节点、测速、挑最快的节点，再把清单里的站点全测一遍。想换节点的话，在右边选一个，点「用所选节点重测」。
 
 首次运行会从 MetaCubeX 官方 Release 下载 mihomo 内核（约 20 MB，校验 sha256），存到 `~/Library/Application Support/sitecheck/`。
 
@@ -68,11 +69,13 @@ git switch windows
 
 ## 自定义站点
 
-改 `sites.json` 就行，`group` 决定放在哪一栏（`ai` 或 `common`）：
+站点清单就是 `sites.json`，加一条、删一条都行，保存后界面自动刷新，不用重启。每条需要 `name` 和 `url`，`group` 决定放在哪一栏（`ai` 或 `common`）：
 
 ```json
 {"name": "ChatGPT", "url": "https://chatgpt.com", "group": "ai"}
 ```
+
+格式写错时状态栏会提示，界面保持原来的清单不动。
 
 ## 目录结构
 

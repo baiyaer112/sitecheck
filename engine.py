@@ -17,6 +17,7 @@ class Engine:
         self.kernel = Kernel(data_dir)
         self.provider_file = data_dir / "run" / "sub.yaml"
         self.nodes: list[str] = []
+        self.delays: dict[str, int | None] = {}
         self.emit: Callable[[str, object], None] = lambda kind, payload: None
 
     def load(self, url: str) -> None:
@@ -54,9 +55,15 @@ class Engine:
         """测速所有节点，逐个发 node 事件。"""
         self.emit("status", f"正在测速 {len(self.nodes)} 个节点…")
         delays = self.kernel.delays(timeout_ms)
-        for name in self.nodes:
-            self.emit("node", (name, delays.get(name)))
+        self.delays = {name: delays.get(name) for name in self.nodes}
+        for name, delay in self.delays.items():
+            self.emit("node", (name, delay))
         self.emit("screened", None)
+
+    def fastest(self) -> str | None:
+        """测速结果里延迟最低的节点，没有可用的返回 None。"""
+        usable = [name for name in self.nodes if self.delays.get(name)]
+        return min(usable, key=lambda name: self.delays[name]) if usable else None
 
     def test_sites(self, node: str, sites: list[dict]) -> None:
         """把内核切到指定节点，再逐个探测站点。"""

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
 import sys
 import threading
@@ -18,37 +19,86 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from engine import Engine  # noqa: E402
 
-DATA_DIR = Path.home() / "Library" / "Application Support" / "sitecheck"
+
+def _data_dir() -> Path:
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "sitecheck"
+    return Path.home() / "Library" / "Application Support" / "sitecheck"
+
+
+DATA_DIR = _data_dir()
 SETTINGS = DATA_DIR / "settings.json"
 SITES_FILE = Path(__file__).resolve().parent / "sites.json"
 
-GROUP_TITLES = {"ai": "AI 服务", "common": "常用网站"}
-COLORS = {
-    "idle": ("#e9e9ea", "#1d1d1f"),
+FONT_FAMILY = {"darwin": "Helvetica Neue", "win32": "Microsoft YaHei UI"}.get(sys.platform, "TkDefaultFont")
+BG = "#f5f5f7"
+CARD = "#ffffff"
+BORDER = "#e5e5ea"
+TEXT = "#1d1d1f"
+SUBTLE = "#6e6e73"
+ACCENT = "#0071e3"
+STATE_COLORS = {
+    "idle": ("#eef0f3", "#6e6e73"),
     "ok": ("#34c759", "#ffffff"),
     "limited": ("#ff9f0a", "#ffffff"),
     "fail": ("#ff3b30", "#ffffff"),
 }
+STATE_LABELS = {"ok": "可访问", "limited": "受限", "fail": "不可达"}
+GROUP_TITLES = {"ai": "AI 服务", "common": "常用网站"}
 
 
-class SiteButton(tk.Label):
-    """macOS 原生按钮不理会 bg，所以用 Label 做一个能上色的按钮。"""
+def font(size: int, bold: bool = False) -> tuple:
+    return (FONT_FAMILY, size, "bold") if bold else (FONT_FAMILY, size)
 
-    def __init__(self, master, site: dict, on_click):
-        super().__init__(master, width=18, height=2, relief="solid", bd=1, cursor="hand2",
-                         anchor="center", justify="center", bg=COLORS["idle"][0], fg=COLORS["idle"][1])
+
+class FlatButton(tk.Label):
+    """macOS 原生按钮不理会 bg，所以用 Label 做按钮，方便统一上色。"""
+
+    def __init__(self, master, text: str, command, primary: bool = False):
+        self._command = command
+        self._primary = primary
+        self._enabled = True
+        super().__init__(master, text=text, font=font(13, primary), padx=16, pady=7, cursor="hand2")
+        self.set_enabled(True)
+        self.bind("<Button-1>", self._click)
+
+    def _click(self, _event) -> None:
+        if self._enabled:
+            self._command()
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = enabled
+        if enabled:
+            bg, fg = (ACCENT, "#ffffff") if self._primary else ("#e9e9ea", TEXT)
+        else:
+            bg, fg = ("#a1a1a6", "#ffffff") if self._primary else ("#f2f2f7", "#aeaeb2")
+        self.configure(bg=bg, fg=fg, cursor="hand2" if enabled else "arrow")
+
+
+class SiteTile(tk.Frame):
+    """一个站点一块色块：名字加状态或耗时，点一下用浏览器打开。"""
+
+    def __init__(self, master, site: dict, on_click, on_wheel):
+        super().__init__(master, highlightthickness=0, bd=0, cursor="hand2")
         self.site = site
         self.state = "idle"
+        self.title_label = tk.Label(self, font=font(13, True), anchor="w", padx=10)
+        self.detail_label = tk.Label(self, font=font(11), anchor="w", padx=10)
+        self.title_label.pack(fill="x", pady=(6, 0))
+        self.detail_label.pack(fill="x", pady=(0, 6))
+        for widget in (self, self.title_label, self.detail_label):
+            widget.bind("<Button-1>", lambda _event: on_click(self.site))
+            widget.bind("<MouseWheel>", on_wheel)
         self.set_result("idle", "")
-        self.bind("<Button-1>", lambda _event: on_click(self.site))
 
     def set_result(self, state: str, detail: str) -> None:
         self.state = state
-        bg, fg = COLORS[state]
+        bg, fg = STATE_COLORS[state]
         if len(detail) > 18:
             detail = detail[:17] + "…"
-        text = f"{self.site['name']}\n{detail}" if detail else self.site["name"]
-        self.configure(text=text, bg=bg, fg=fg)
+        self.configure(bg=bg)
+        self.title_label.configure(text=self.site["name"], bg=bg, fg=fg)
+        self.detail_label.configure(text=detail or "待测", bg=bg, fg=fg)
 
 
 class App:
@@ -59,95 +109,245 @@ class App:
         self.engine.emit = lambda kind, payload: self.events.put((kind, payload))
         self.busy = False
         self.delays: dict[str, int | None] = {}
-        self.sites = json.loads(SITES_FILE.read_text(encoding="utf-8"))
-        self.site_buttons: dict[str, SiteButton] = {}
+        self.results: dict[str, tuple[str, str]] = {}
+        self.groups: list[tuple[tk.Frame, list[SiteTile]]] = []
+        self.tiles: dict[str, SiteTile] = {}
 
         root.title("站点可及性检测")
-        root.geometry("1000x700")
+        root.geometry("1080x720")
+        root.minsize(920, 600)
+        root.configure(bg=BG)
         root.protocol("WM_DELETE_WINDOW", self.close)
         self._build()
+
+        self._sites_mtime = self._mtime()
+        self.sites = self._read_sites() or []
+        self._rebuild_sites()
         root.after(80, self._drain)
+        root.after(1000, self._watch_sites)
 
         saved = self._load_settings().get("subscription_url")
         if saved:
             self.url_var.set(saved)
-            self.fetch_nodes()
+            self.start()
+
+    # ---- 界面 ----
 
     def _build(self) -> None:
-        top = ttk.Frame(self.root, padding=(12, 10, 12, 4))
-        top.pack(fill="x")
-        ttk.Label(top, text="VPN 订阅地址").pack(side="left")
+        header = tk.Frame(self.root, bg=BG)
+        header.pack(fill="x", padx=20, pady=(16, 10))
+        tk.Label(header, text="站点可及性检测", font=font(20, True), bg=BG, fg=TEXT, anchor="w").pack(fill="x")
+        tk.Label(header, text="粘贴订阅地址，自动挑最快的节点，测出哪些站点能访问",
+                 font=font(12), bg=BG, fg=SUBTLE, anchor="w").pack(fill="x", pady=(2, 0))
+
+        sub = tk.Frame(self.root, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        sub.pack(fill="x", padx=20)
+        tk.Label(sub, text="订阅地址", font=font(13), bg=CARD, fg=TEXT).pack(side="left", padx=(14, 10), pady=12)
         self.url_var = tk.StringVar()
-        ttk.Entry(top, textvariable=self.url_var).pack(side="left", fill="x", expand=True, padx=8)
-        self.fetch_btn = ttk.Button(top, text="获取节点", command=self.fetch_nodes)
-        self.fetch_btn.pack(side="left")
-        ttk.Label(self.root, padding=(12, 0, 12, 8),
-                  text="支持 Clash YAML 与 base64 订阅（ss / vmess / vless / trojan / hysteria2 / tuic）").pack(fill="x")
+        self.url_entry = tk.Entry(sub, textvariable=self.url_var, font=font(13), relief="flat", bd=0,
+                                  highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
+                                  bg=CARD, fg=TEXT)
+        self.url_entry.pack(side="left", fill="x", expand=True, pady=12)
+        self.url_entry.bind("<Return>", lambda _event: self.start())
+        self.start_btn = FlatButton(sub, "开始检测", self.start, primary=True)
+        self.start_btn.pack(side="left", padx=12, pady=8)
+        tk.Label(self.root, text="支持 Clash YAML 与 base64 订阅（ss / vmess / vless / trojan / hysteria2 / tuic）",
+                 font=font(11), bg=BG, fg=SUBTLE, anchor="w").pack(fill="x", padx=20, pady=(6, 0))
 
-        body = ttk.Frame(self.root, padding=(12, 0, 12, 8))
-        body.pack(fill="both", expand=True)
+        body = tk.Frame(self.root, bg=BG)
+        body.pack(fill="both", expand=True, padx=20, pady=10)
+        self._build_nodes(body)
+        self._build_sites(body)
 
-        nodes = ttk.LabelFrame(body, text="节点", padding=8)
-        nodes.pack(side="left", fill="y")
-        self.tree = ttk.Treeview(nodes, columns=("delay", "state"), show="tree headings",
-                                 height=24, selectmode="browse")
-        self.tree.heading("#0", text="节点")
-        self.tree.heading("delay", text="延迟")
-        self.tree.heading("state", text="状态")
-        self.tree.column("#0", width=230)
-        self.tree.column("delay", width=70, anchor="e")
-        self.tree.column("state", width=60, anchor="center")
-        scrollbar = ttk.Scrollbar(nodes, orient="vertical", command=self.tree.yview)
+        bar = tk.Frame(self.root, bg=BG)
+        bar.pack(fill="x", padx=20, pady=(0, 14))
+        self.progress = ttk.Progressbar(bar, length=150)
+        self.progress_slot = tk.Frame(bar, bg=BG, width=160, height=12)
+        self.progress_slot.pack(side="left")
+        self.status_var = tk.StringVar(value="粘贴订阅地址，点「开始检测」")
+        tk.Label(bar, textvariable=self.status_var, font=font(12), bg=BG, fg=SUBTLE,
+                 anchor="w").pack(side="left", fill="x", expand=True)
+
+    def _build_nodes(self, parent) -> None:
+        card = tk.Frame(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1, width=310)
+        card.pack(side="right", fill="y")
+        card.pack_propagate(False)
+        head = tk.Frame(card, bg=CARD)
+        head.pack(fill="x", padx=14, pady=(12, 8))
+        tk.Label(head, text="节点", font=font(14, True), bg=CARD, fg=TEXT).pack(side="left")
+        self.node_summary = tk.Label(head, text="尚未获取", font=font(12), bg=CARD, fg=SUBTLE)
+        self.node_summary.pack(side="right")
+
+        style = ttk.Style()
+        style.configure("Nodes.Treeview", font=font(12), rowheight=28, background=CARD, fieldbackground=CARD,
+                        foreground=TEXT, borderwidth=0, relief="flat")
+        style.configure("Nodes.Treeview.Heading", font=font(11), foreground=SUBTLE, background=CARD, relief="flat")
+        style.map("Nodes.Treeview", background=[("selected", "#d6e4ff")], foreground=[("selected", TEXT)])
+        style.layout("Nodes.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+
+        box = tk.Frame(card, bg=CARD)
+        box.pack(fill="both", expand=True, padx=8)
+        self.tree = ttk.Treeview(box, style="Nodes.Treeview", columns=("delay",), show="tree headings",
+                                 selectmode="browse")
+        self.tree.heading("#0", text="节点", anchor="w")
+        self.tree.heading("delay", text="延迟", anchor="e")
+        self.tree.column("#0", width=200, stretch=True)
+        self.tree.column("delay", width=70, anchor="e", stretch=False)
+        self.tree.tag_configure("usable", foreground=TEXT)
+        self.tree.tag_configure("dead", foreground="#aeaeb2")
+        self.tree.tag_configure("pending", foreground=SUBTLE)
+        scrollbar = ttk.Scrollbar(box, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-        sites = ttk.Frame(body)
-        sites.pack(side="left", fill="both", expand=True, padx=(12, 0))
-        for group in dict.fromkeys(site["group"] for site in self.sites):
-            box = ttk.LabelFrame(sites, text=GROUP_TITLES.get(group, group), padding=8)
-            box.pack(fill="x", pady=(0, 10))
-            members = [site for site in self.sites if site["group"] == group]
-            for index, site in enumerate(members):
-                button = SiteButton(box, site, self._open_site)
-                button.grid(row=index // 3, column=index % 3, padx=4, pady=4, sticky="nsew")
-                self.site_buttons[site["name"]] = button
-            for column in range(3):
-                box.columnconfigure(column, weight=1)
+        actions = tk.Frame(card, bg=CARD)
+        actions.pack(fill="x", padx=12, pady=12)
+        self.retest_btn = FlatButton(actions, "用所选节点重测", self.retest)
+        self.retest_btn.pack(side="left")
+        self.respeed_btn = FlatButton(actions, "重新测速", self.respeed)
+        self.respeed_btn.pack(side="left", padx=(8, 0))
 
-        bottom = ttk.Frame(self.root, padding=(12, 0, 12, 12))
-        bottom.pack(fill="x")
-        self.test_btn = ttk.Button(bottom, text="测试可及性", command=self.test_sites)
-        self.test_btn.pack(side="left")
-        self.respeed_btn = ttk.Button(bottom, text="重新测速", command=self.respeed)
-        self.respeed_btn.pack(side="left", padx=8)
-        self.progress = ttk.Progressbar(bottom, length=140)
-        self.progress.pack(side="left", padx=8)
-        self.status_var = tk.StringVar(value="请填写订阅地址，然后点击「获取节点」")
-        ttk.Label(bottom, textvariable=self.status_var).pack(side="left", fill="x", expand=True)
+    def _build_sites(self, parent) -> None:
+        card = tk.Frame(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        card.pack(side="left", fill="both", expand=True, padx=(0, 12))
+        head = tk.Frame(card, bg=CARD)
+        head.pack(fill="x", padx=14, pady=(12, 0))
+        tk.Label(head, text="站点可及性", font=font(14, True), bg=CARD, fg=TEXT).pack(side="left")
+        self.summary = {}
+        for state in ("fail", "limited", "ok"):
+            label = tk.Label(head, font=font(12), bg=CARD, fg=STATE_COLORS[state][0])
+            label.pack(side="right", padx=(12, 0))
+            self.summary[state] = label
+        tk.Label(card, text=f"站点清单在 {SITES_FILE.name}，保存后界面自动刷新",
+                 font=font(11), bg=CARD, fg=SUBTLE, anchor="w").pack(fill="x", padx=14, pady=(2, 8))
+
+        area = tk.Frame(card, bg=CARD)
+        area.pack(fill="both", expand=True, padx=8, pady=(0, 10))
+        self.canvas = tk.Canvas(area, bg=CARD, highlightthickness=0, bd=0)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        self.tile_area = tk.Frame(self.canvas, bg=CARD)
+        self._tile_window = self.canvas.create_window((0, 0), window=self.tile_area, anchor="nw")
+        self.tile_area.bind("<Configure>", lambda _event: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", self._on_resize)
+        self.canvas.bind("<MouseWheel>", self._on_wheel)
+
+    def _on_resize(self, event) -> None:
+        self.canvas.itemconfigure(self._tile_window, width=event.width)
+        self._layout_tiles(event.width)
+
+    def _on_wheel(self, event) -> None:
+        self.canvas.yview_scroll(-3 if event.delta > 0 else 3, "units")
+
+    def _layout_tiles(self, width: int) -> None:
+        columns = max(1, width // 170)
+        for frame, tiles in self.groups:
+            for tile in tiles:
+                tile.grid_forget()
+            for index, tile in enumerate(tiles):
+                tile.grid(row=index // columns, column=index % columns, padx=4, pady=4, sticky="nsew")
+            for column in range(columns):
+                frame.grid_columnconfigure(column, weight=1, uniform="tile")
+
+    def _rebuild_sites(self) -> None:
+        for frame, _tiles in self.groups:
+            frame.destroy()
+        self.groups.clear()
+        self.tiles.clear()
+        for group in dict.fromkeys(site["group"] for site in self.sites):
+            frame = tk.Frame(self.tile_area, bg=CARD)
+            frame.pack(fill="x", padx=6, pady=(2, 8))
+            tk.Label(frame, text=GROUP_TITLES.get(group, group), font=font(12, True), bg=CARD, fg=SUBTLE,
+                     anchor="w").pack(fill="x", pady=(0, 2))
+            grid = tk.Frame(frame, bg=CARD)
+            grid.pack(fill="x")
+            tiles = []
+            for site in (item for item in self.sites if item["group"] == group):
+                tile = SiteTile(grid, site, self._open_site, self._on_wheel)
+                tiles.append(tile)
+                self.tiles[site["name"]] = tile
+                if site["name"] in self.results:
+                    tile.set_result(*self.results[site["name"]])
+            self.groups.append((grid, tiles))
+        self._layout_tiles(self.canvas.winfo_width())
+        self._update_summary()
+
+    # ---- 站点清单 ----
+
+    @staticmethod
+    def _mtime() -> int | None:
+        try:
+            return SITES_FILE.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def _read_sites(self) -> list[dict] | None:
+        """读站点清单；读不了或没有可用条目时返回 None，界面保持原样。"""
+        try:
+            data = json.loads(SITES_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            self.status_var.set(f"{SITES_FILE.name} 读不了：{exc}")
+            return None
+        if not isinstance(data, list):
+            self.status_var.set(f"{SITES_FILE.name} 应该是一个数组")
+            return None
+        sites, seen = [], set()
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            name, url = item.get("name"), str(item.get("url", ""))
+            if not name or not url.startswith(("http://", "https://")) or name in seen:
+                continue
+            seen.add(name)
+            sites.append({"name": name, "url": url, "group": item.get("group") or "common"})
+        if not sites:
+            self.status_var.set(f"{SITES_FILE.name} 里没有可用的站点")
+            return None
+        return sites
+
+    def _watch_sites(self) -> None:
+        mtime = self._mtime()
+        if mtime != self._sites_mtime and not self.busy:
+            self._sites_mtime = mtime
+            sites = self._read_sites()
+            if sites:
+                self.sites = sites
+                self._rebuild_sites()
+                self.status_var.set(f"站点清单已更新，共 {len(sites)} 个站点")
+        self.root.after(1000, self._watch_sites)
 
     # ---- 动作 ----
 
-    def fetch_nodes(self) -> None:
+    def start(self) -> None:
         url = self.url_var.get().strip()
         if not url.startswith(("http://", "https://")):
             self.status_var.set("请先填写 http(s) 开头的订阅地址")
             return
         self._save_settings(url)
-        self._reset_sites()
-        self._run(self.engine.load, url)
+        self._reset_results()
+        self._run(self._detect, url)
 
     def respeed(self) -> None:
         if self.engine.nodes:
             self._run(self.engine.screen_nodes)
 
-    def test_sites(self) -> None:
+    def retest(self) -> None:
         selection = self.tree.selection()
         if not selection:
-            self.status_var.set("请先在左侧选一个节点")
+            self.status_var.set("请先在右侧选一个节点")
             return
-        self._reset_sites()
+        self._reset_results()
         self._run(self.engine.test_sites, selection[0], self.sites)
+
+    def _detect(self, url: str) -> None:
+        """一次跑完：拉订阅、测速、用最快的节点测站点。"""
+        self.engine.load(url)
+        node = self.engine.fastest()
+        if node:
+            self.engine.test_sites(node, self.sites)
 
     def close(self) -> None:
         self.engine.kernel.stop()
@@ -170,18 +370,24 @@ class App:
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for button in (self.fetch_btn, self.respeed_btn, self.test_btn):
-            button.configure(state="disabled" if busy else "normal")
+        for button in (self.start_btn, self.respeed_btn, self.retest_btn):
+            button.set_enabled(not busy)
         self.progress.stop()
+        self.progress.pack_forget()
+        self.progress_slot.pack_forget()
         if busy:
             self.progress.configure(mode="indeterminate")
+            self.progress.pack(side="left", padx=(0, 10))
             self.progress.start(12)
         else:
             self.progress.configure(mode="determinate", value=0)
+            self.progress_slot.pack(side="left")
 
-    def _reset_sites(self) -> None:
-        for button in self.site_buttons.values():
-            button.set_result("idle", "")
+    def _reset_results(self) -> None:
+        self.results.clear()
+        for tile in self.tiles.values():
+            tile.set_result("idle", "")
+        self._update_summary()
 
     def _open_site(self, site: dict) -> None:
         webbrowser.open(site["url"])
@@ -210,13 +416,16 @@ class App:
         self.delays.clear()
         self.tree.delete(*self.tree.get_children())
         for name in names:
-            self.tree.insert("", "end", iid=name, text=name, values=("…", "待测"))
+            self.tree.insert("", "end", iid=name, text=name, values=("…",), tags=("pending",))
+        self._update_node_summary()
 
     def _on_node(self, payload: tuple[str, int | None]) -> None:
         name, delay = payload
         self.delays[name] = delay
         if self.tree.exists(name):
-            self.tree.item(name, values=(f"{delay} ms" if delay else "—", "可用" if delay else "不可用"))
+            self.tree.item(name, values=(f"{delay} ms" if delay else "—",),
+                           tags=("usable" if delay else "dead",))
+        self._update_node_summary()
 
     def _on_screened(self, _payload: None) -> None:
         order = sorted(self.delays, key=lambda name: (self.delays[name] is None, self.delays[name] or 0))
@@ -226,14 +435,18 @@ class App:
         if usable:
             self.tree.selection_set(usable[0])
             self.tree.see(usable[0])
-        summary = f"共 {len(self.delays)} 个节点，可用 {len(usable)} 个"
-        self.status_var.set(summary + (f"，已选中最快的「{usable[0]}」" if usable else "，没有可用节点"))
+        else:
+            self.status_var.set(f"{len(self.delays)} 个节点，没有一个可用")
 
     def _on_site(self, payload: tuple[str, object]) -> None:
         name, result = payload
-        self.site_buttons[name].set_result(result.state, result.detail)
-        counts = Counter(button.state for button in self.site_buttons.values())
-        if counts["ok"] + counts["limited"] + counts["fail"] == len(self.site_buttons):
+        self.results[name] = (result.state, result.detail)
+        tile = self.tiles.get(name)
+        if tile is not None:
+            tile.set_result(result.state, result.detail)
+        self._update_summary()
+        counts = Counter(tile.state for tile in self.tiles.values())
+        if counts["idle"] == 0:
             self.status_var.set(f"测试完成：{counts['ok']} 个可访问，{counts['limited']} 个受限，"
                                 f"{counts['fail']} 个不可达")
 
@@ -243,6 +456,15 @@ class App:
 
     def _on_idle(self, _payload: None) -> None:
         self._set_busy(False)
+
+    def _update_summary(self) -> None:
+        counts = Counter(tile.state for tile in self.tiles.values())
+        for state, label in STATE_LABELS.items():
+            self.summary[state].configure(text=f"● {label} {counts[state]}")
+
+    def _update_node_summary(self) -> None:
+        usable = sum(1 for delay in self.delays.values() if delay)
+        self.node_summary.configure(text=f"{len(self.delays)} 个 · {usable} 个可用")
 
     # ---- 本地设置 ----
 
